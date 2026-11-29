@@ -8,12 +8,16 @@ import streamlit as st
 # pyrefly: ignore[missing-import]
 from streamlit_local_storage import LocalStorage
 
+# from streamlit_local_storage import _st_local_storage
 tzoff: int | None = st.context.timezone_offset   # offset in minutes
 tz_obj = timezone(-timedelta(minutes=tzoff))
+
 def nowLocal() -> datetime:
     # UTC now → shift by user offset
     return datetime.now(timezone.utc).astimezone(tz_obj)
+
 localS = LocalStorage()
+
 default_periods: list[tuple[str, time, int]] = [
     ("Period 1", time(17, 10, 0), 1),
     ("Period 2", time(21, 43, 0), 1),
@@ -81,29 +85,40 @@ def PrdToJson(periods: list[tuple[str, time, int]]) -> str:
         separators=(",", ":"),
     )
 
-
 def JsonToPrd(s: str) -> list[tuple[str, time, int]]:
     data = json.loads(s)
     return [(lbl, time.fromisoformat(t), int(dur)) for lbl, t, dur in data]
 
-SCHEDULE_KEY = "school-schedule-tracker-v1"
+SCHEDULE_DATA_KEY = "school-schedule-tracker-data"
 TODO_KEY = "to-do-list-v1"
-def lsGet(key):
+
+# def lsGet(key: str):
+#     return _st_local_storage(method="getItem", itemKey=key, key=f"ls_get_{key}")
+
+# def lsSet(item_key: str, val: str):
+#     _st_local_storage(method="setItem", itemKey=item_key, itemValue=val, key=f"ls_set_{item_key}")
+
+# def lsRemove(item_key: str):
+#     _st_local_storage(method="setItem", itemKey=item_key, itemValue="", key=f"ls_rm_{item_key}")
+# Replace the three functions:
+def lsGet(key: str):
     return localS.getItem(key)
 
-def lsSet(key, val):
-    localS.setItem(key, val)
+def lsSet(item_key: str, val: str):
+    localS.setItem(item_key, val, key=f"ls_set_{item_key}")
 
-def lsRemove(key):
-    localS.setItem(key, "")
+def lsRemove(item_key: str):
+    localS.setItem(item_key, "", key=f"ls_rm_{item_key}")
 
+# Remove the _st_local_storage import
 def saveAll() -> None:
-    data: dict[str, dict[Any, str] | str | Any] = {
+    data = {
         "builderPeriods": PrdToJson(st.session_state.builderPeriods),
         "savedSchedules": {k: PrdToJson(v) for k, v in st.session_state.savedSchedules.items()},
         "lastUsed": st.session_state.get("lastUsed", ""),
     }
-    lsSet(SCHEDULE_KEY, json.dumps(data))
+    lsSet(SCHEDULE_DATA_KEY, json.dumps(data))
+
 def saveTodos():
     lsSet(TODO_KEY, json.dumps(st.session_state.todos))
 
@@ -114,7 +129,7 @@ if "screen" not in st.session_state:
 if "savedSchedules" not in st.session_state:
     st.session_state.savedSchedules = {}
 if "periods" not in st.session_state:
-    raw = lsGet(SCHEDULE_KEY)
+    raw = lsGet(SCHEDULE_DATA_KEY)
     if raw:
         try:
             data = json.loads(raw)
@@ -124,12 +139,15 @@ if "periods" not in st.session_state:
             }
             st.session_state.lastUsed = data.get("lastUsed", "")
         except Exception:
-            st.session_state.builderPeriods = PRESETS["A-Lunch • Daily"][:]
-            st.session_state.savedSchedules = {}
-    else:
+            pass
+
+    if "builderPeriods" not in st.session_state:
         st.session_state.builderPeriods = PRESETS["A-Lunch • Daily"][:]
         st.session_state.savedSchedules = {}
+        st.session_state.lastUsed = ""
+
     st.session_state.periods = list(st.session_state.builderPeriods)
+
 if "todos" not in st.session_state:
     raw = lsGet(TODO_KEY)
     if raw:
@@ -139,9 +157,6 @@ if "todos" not in st.session_state:
             st.session_state.todos = []
     else:
         st.session_state.todos = []
-    st.write(task)
-    
-
 
 def handleUpload():
     f = st.session_state.get("schedule_file")
@@ -156,33 +171,27 @@ def handleUpload():
     except Exception as e:
         st.session_state.upload_msg = ("error", f"Invalid .sst: {e}")
 
-
 def buildSchedule(periods: list[tuple[str, time, int]]) -> list[tuple[str, datetime, datetime]]:
     schedule: list[tuple[str, datetime, datetime]] = []
-    
     base_date = nowLocal().date()
-    
+
     for i, (label, start, length) in enumerate(periods):
         start_dt = datetime.combine(base_date, start, tzinfo=tz_obj)
         end_dt = start_dt + timedelta(minutes=length)
-        
         schedule.append((label, start_dt, end_dt))
-        
+
         if i + 1 < len(periods):
             next_start_naive = periods[i + 1][1]
             next_start_dt = datetime.combine(base_date, next_start_naive, tzinfo=tz_obj)
-            
             if end_dt < next_start_dt:
                 schedule.append(("Break", end_dt, next_start_dt))
-    
+
     return schedule
 
 def saveToCountdown():
     st.session_state.periods = list(st.session_state.builderPeriods)
     saveAll()
     st.session_state.screen = "Countdown"
-
-
 
 with st.container(horizontal=True):
     if st.button("Countdown", key="nav_countdown"):
@@ -191,6 +200,7 @@ with st.container(horizontal=True):
         st.session_state.screen = "Schedule Maker"
     if st.button("Todo List", key="nav_todo"):
         st.session_state.screen = "Todo List"
+
 if st.session_state.screen == "Countdown" or st.session_state.screen == "Schedule Maker":
     with st.sidebar:
         st.header("Schedule Settings")
@@ -236,12 +246,15 @@ if st.session_state.screen == "Countdown" or st.session_state.screen == "Schedul
                 st.rerun()
 
         if st.button("Reset to Defaults", type="secondary", key="reset_defaults"):
-            lsRemove(SCHEDULE_KEY)
             st.session_state.screen = "Countdown"
             st.session_state.lastUsed = ""
             st.session_state.savedSchedules = {}
             st.session_state.builderPeriods = PRESETS["A-Lunch • Daily"][:]
             st.session_state.periods = list(st.session_state.builderPeriods)
+            saveAll()
+            # lsRemove(SCHEDULE_DATA_KEY)
+            # lsSet(SCHEDULE_DATA_KEY, PrdToJson(st.session_state.builderPeriods[:]))
+            st.toast(lsGet(SCHEDULE_DATA_KEY))
             st.rerun()
 
         presetChoice = st.selectbox("Load Preset", ["—"] + list(PRESETS.keys()), key="preset_choice")
@@ -254,7 +267,6 @@ if st.session_state.screen == "Countdown" or st.session_state.screen == "Schedul
                 st.rerun()
             except Exception as e:
                 st.error(f"Error: {e}")
-
 
 if st.session_state.screen == "Countdown":
     st.title("School Schedule Tracker")
@@ -313,10 +325,8 @@ if st.session_state.screen == "Countdown":
             for label, s, e in schedule
         ]
         st.table(tableData)
+
     showTime()
-
-
-
 
 elif st.session_state.screen == "Schedule Maker":
     st.title("Schedule Maker")
@@ -324,7 +334,7 @@ elif st.session_state.screen == "Schedule Maker":
     changed = False
 
     for i, (label, start, dur) in enumerate(st.session_state.builderPeriods):
-        cols = st.columns([3, 2, 2, 1])
+        cols = st.columns([3, 2, 2, 1], vertical_alignment="bottom")
         newLabel = cols[0].text_input("Name", label, key=f"lbl_{i}")
         newStart = cols[1].time_input("Start", start, key=f"st_{i}")
         newDur = cols[2].number_input("Min", 1, 480, dur, key=f"du_{i}")
@@ -348,8 +358,60 @@ elif st.session_state.screen == "Schedule Maker":
         saveAll()
 
     st.button("Save To Countdown", on_click=saveToCountdown)
+
 elif st.session_state.screen == "Todo List":
     st.title("Todo List")
 
-    newText = st.text_input("New task", key = "newTodoText")
-    if st.button("Add", key = "addTodo")
+    def add_todo():
+        text = st.session_state.get("newTodoText", "").strip()
+        if text:
+            st.session_state.todos.append(
+                {"text": text, "checked": False, "status": "Not Started"}
+            )
+            st.session_state.newTodoText = ""  # Clear input after adding
+            saveTodos()
+
+    def toggle_todo(i: int):
+        checked = st.session_state[f"todoCheck{i}"]
+        st.session_state.todos[i]["checked"] = checked
+        st.session_state.todos[i]["status"] = "Done" if checked else "Not Started"
+        saveTodos()
+
+    def change_status(i: int):
+        status = st.session_state[f"todoStatus{i}"]
+        st.session_state.todos[i]["status"] = status
+        st.session_state.todos[i]["checked"] = (status == "Done")
+        saveTodos()
+
+    def delete_todo(i: int):
+        st.session_state.todos.pop(i)
+        saveTodos()
+
+    st.text_input("New task", key="newTodoText")
+    st.button("Add", key="addTodo", on_click=add_todo)
+
+    for i, todo in enumerate(st.session_state.todos):
+        col1, col2, col3, col4 = st.columns([1, 5, 2, 1], vertical_alignment="center")
+        with col1:
+            st.checkbox(
+                "",
+                value=todo["checked"],
+                key=f"todoCheck{i}",
+                label_visibility="collapsed",
+                on_change=toggle_todo,
+                args=(i,),
+            )
+        with col2:
+            st.write(f"{'~~' if todo['checked'] else ''}{todo['text']}{'~~' if todo['checked'] else ''}")
+        with col3:
+            st.selectbox(
+                "",
+                ["Not Started", "Working", "Done"],
+                index=["Not Started", "Working", "Done"].index(todo.get("status", "Not Started")),
+                key=f"todoStatus{i}",
+                label_visibility="collapsed",
+                on_change=change_status,
+                args=(i,),
+            )
+        with col4:
+            st.button("Delete", key=f"todoDel{i}", on_click=delete_todo, args=(i,))
